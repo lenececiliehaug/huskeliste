@@ -1,0 +1,27 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function verified() { return request.auth != null && request.auth.token.email_verified == true && request.auth.token.email is string; }
+  function email() { return request.auth.token.email.lower(); }
+  function member(l) { return verified() && email() in l.members; }
+  function owner(l) { return member(l) && l.owner == email(); }
+  function validList(l) { return l.keys().hasOnly(['id','name','owner','members','categories','reminderDays','createdAt']) && l.name is string && l.name.size() > 0 && l.name.size() <= 200 && l.members is list && l.members.size() <= 100 && l.owner in l.members && l.categories is list && l.reminderDays is int && l.reminderDays >= 0 && l.reminderDays <= 90; }
+  match /lists/{listId} {
+   allow get, list: if member(resource.data);
+   allow create: if verified() && validList(request.resource.data) && request.resource.data.id == listId && request.resource.data.owner == email() && request.resource.data.members == [email()];
+   allow update: if member(resource.data) && validList(request.resource.data) && request.resource.data.id == listId && (
+    (owner(resource.data) && (request.resource.data.owner == resource.data.owner || request.resource.data.owner in resource.data.members)) ||
+    (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['categories','reminderDays'])) ||
+    (resource.data.owner != email() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members']) && request.resource.data.members == resource.data.members.removeAll([email()])));
+   allow delete: if owner(resource.data);
+   match /items/{itemId} {
+    function parent() { return get(/databases/$(database)/documents/lists/$(listId)).data; }
+    function validItem() { return request.resource.data.id == itemId && request.resource.data.type in ['task','standard','annual','annualState','series'] && request.resource.data.updatedBy == email() && request.resource.data.size() <= 45; }
+    allow read: if member(parent());
+    allow create: if member(parent()) && validItem() && request.resource.data.createdBy == email();
+    allow update: if member(parent()) && validItem() && request.resource.data.createdBy == resource.data.createdBy && request.resource.data.createdAt == resource.data.createdAt;
+    allow delete: if member(parent());
+   }
+  }
+ }
+}
